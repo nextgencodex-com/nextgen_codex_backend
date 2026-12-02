@@ -1,7 +1,11 @@
 import { Router } from "express";
 import userController from "./user.controller.js";
+import verifyToken from "../../middlewares/jwt.middleware.js";
 
 const router = Router();
+
+// Admin only: these routes read and change user accounts
+router.use(verifyToken);
 
 // User routes
 router.get("/", userController.getAllUsers);

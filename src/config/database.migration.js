@@ -241,3 +241,124 @@ export const initializeCareersTable = async () => {
     console.error("Error initializing careers table:", error);
   }
 };
+
+// Add a column only when it is missing (MySQL has no ADD COLUMN IF NOT EXISTS)
+const ensureColumn = async (table, column, definition) => {
+  const [rows] = await db.query(
+    `SELECT 1 FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?`,
+    [table, column]
+  );
+  if (rows.length === 0) {
+    await db.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${definition}`);
+  }
+};
+
+// Employee management tables (employees, attendance, leave_records, notifications).
+// Mirrors database/ems_tables.sql and database/add_employee_fields.sql so a fresh
+// database works without running those files by hand.
+export const initializeEmployeeTables = async () => {
+  try {
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS employees (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        first_name VARCHAR(100) NOT NULL,
+        last_name VARCHAR(100) NOT NULL,
+        email VARCHAR(255) UNIQUE NOT NULL,
+        phone VARCHAR(20),
+        position VARCHAR(100) NOT NULL,
+        department VARCHAR(100),
+        joining_date DATE,
+        birthday DATE,
+        end_date DATE,
+        salary DECIMAL(10, 2),
+        photo VARCHAR(255),
+        address TEXT,
+        emergency_contact VARCHAR(255),
+        status ENUM('active', 'inactive', 'terminated') DEFAULT 'active',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        INDEX idx_email (email),
+        INDEX idx_department (department),
+        INDEX idx_status (status)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    // Older databases created from ems_tables.sql lack these two columns
+    await ensureColumn("employees", "birthday", "DATE AFTER joining_date");
+    await ensureColumn("employees", "end_date", "DATE AFTER birthday");
+
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS attendance (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        employee_id INT NOT NULL,
+        date DATE NOT NULL,
+        status ENUM('present', 'absent', 'half_day', 'late') NOT NULL,
+        check_in_time TIME,
+        check_out_time TIME,
+        notes TEXT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+        UNIQUE KEY unique_employee_date (employee_id, date),
+        INDEX idx_date (date),
+        INDEX idx_status (status)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS leave_records (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        employee_id INT NOT NULL,
+        leave_type ENUM('sick', 'casual', 'annual', 'unpaid', 'other') NOT NULL,
+        start_date DATE NOT NULL,
+        end_date DATE NOT NULL,
+        reason TEXT,
+        status ENUM('pending', 'approved', 'rejected') DEFAULT 'pending',
+        approved_by INT,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+        FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+        INDEX idx_employee (employee_id),
+        INDEX idx_status (status),
+        INDEX idx_dates (start_date, end_date)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    await db.query(`
+      CREATE TABLE IF NOT EXISTS notifications (
+        id INT PRIMARY KEY AUTO_INCREMENT,
+        type ENUM('birthday', 'contract_ending', 'leave_request', 'other') NOT NULL,
+        employee_id INT,
+        title VARCHAR(255) NOT NULL,
+        message TEXT NOT NULL,
+        is_read BOOLEAN DEFAULT FALSE,
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (employee_id) REFERENCES employees(id) ON DELETE CASCADE,
+        INDEX idx_type (type),
+        INDEX idx_read (is_read),
+        INDEX idx_created (created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
+    `);
+
+    console.log("✅ Employee management tables initialized");
+  } catch (error) {
+    console.error("Error initializing employee management tables:", error);
+  }
+};
+
+// Check the database before anything else, with a message that says what to fix
+export const checkDatabaseConnection = async () => {
+  try {
+    await db.query("SELECT 1");
+    console.log(`✅ Database connected (${process.env.DB_HOST}:${process.env.DB_PORT || 3306}/${process.env.DB_NAME})`);
+    return true;
+  } catch (error) {
+    console.error(
+      `❌ Cannot reach MySQL at ${process.env.DB_HOST}:${process.env.DB_PORT || 3306} ` +
+        `(database "${process.env.DB_NAME}"): ${error.code || error.message}. ` +
+        "Check that MySQL is running and that DB_HOST, DB_PORT, DB_USER, DB_PASSWORD and DB_NAME in .env are correct."
+    );
+    return false;
+  }
+};

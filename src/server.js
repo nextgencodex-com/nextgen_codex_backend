@@ -9,6 +9,8 @@ import {
   initializeClientPaymentsTable,
   initializeClientDocumentsTable,
   initializeCareersTable,
+  initializeEmployeeTables,
+  checkDatabaseConnection,
   seedAdminUser,
 } from "./config/database.migration.js";
 import authService from "./modules/auth/auth.service.js";
@@ -20,6 +22,9 @@ const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 // Initialize database on startup
 const initializeApp = async () => {
   try {
+    // Fail loudly if MySQL is unreachable; the API still starts so /api/health can report it
+    await checkDatabaseConnection();
+
     // Create admin table
     await initializeAdminTable();
 
@@ -37,6 +42,9 @@ const initializeApp = async () => {
     await initializeClientProjectsTable();
     await initializeClientPaymentsTable();
     await initializeClientDocumentsTable();
+
+    // create employee management tables (employees, attendance, leaves, notifications)
+    await initializeEmployeeTables();
 
     // Create initial admin user with hashed password (only if password is set in .env)
     if (ADMIN_PASSWORD) {
